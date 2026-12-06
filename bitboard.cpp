@@ -201,22 +201,9 @@ U64 bishopAttacksOnTheFly(int square, U64 occupancy) {
     return attacks;
 }
 
-constexpr bool kUse32BitMagic = true;
-
-inline size_t magicTransform(U64 blockers, U64 magic, int bits) {
-    if constexpr (kUse32BitMagic) {
-        uint32_t lower = static_cast<uint32_t>(blockers);
-        uint32_t upper = static_cast<uint32_t>(blockers >> 32);
-        uint32_t magicLower = static_cast<uint32_t>(magic);
-        uint32_t magicUpper = static_cast<uint32_t>(magic >> 32);
-        uint32_t product = (lower * magicLower) ^ (upper * magicUpper);
-        return product >> (32 - bits);
-    } else {
-        return static_cast<size_t>((blockers * magic) >> (64 - bits));
-    }
-}
-
 } // namespace
+
+MagicBitboard MagicBitboard::s_instance;
 
 MagicBitboard::MagicBitboard() {
     std::fill(std::begin(rookMasks), std::end(rookMasks), 0ULL);
@@ -294,18 +281,6 @@ void MagicBitboard::generateAttackTables() {
             filled[magicIndex] = 1;
         }
     }
-}
-
-U64 MagicBitboard::rookAttacks(int square, U64 occupancy) const {
-    U64 blockers = occupancy & rookMasks[square];
-    size_t index = magicTransform(blockers, rookMagics[square], rookRelevantBits[square]);
-    return rookAttackTable[square][index];
-}
-
-U64 MagicBitboard::bishopAttacks(int square, U64 occupancy) const {
-    U64 blockers = occupancy & bishopMasks[square];
-    size_t index = magicTransform(blockers, bishopMagics[square], bishopRelevantBits[square]);
-    return bishopAttackTable[square][index];
 }
 
 bool MagicBitboard::validateTables() const {
