@@ -299,7 +299,7 @@ int quiescenceSearch(int alpha, int beta, Game& game, int ply) {
 
     if (inCheck) {
         // no stand-pat in check: every evasion must be considered, and no evasion means mate
-        moves = game.generateAllLegalMoves();
+        game.generateAllLegalMoves(moves);
         if (moves.count == 0) return -MATE_VALUE + ply;
         bestScore = -INF;
     } else {
@@ -308,7 +308,7 @@ int quiescenceSearch(int alpha, int beta, Game& game, int ply) {
         if (standPat + DELTA_MARGIN < alpha) return standPat;
         if (standPat > alpha) alpha = standPat;
         bestScore = standPat;
-        moves = game.generateAllLegalMoves(true); // captures only
+        game.generateAllLegalMoves(moves, true); // captures only
     }
 
     int scores[MAX_MOVES];

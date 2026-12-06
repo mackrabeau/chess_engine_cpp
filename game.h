@@ -96,7 +96,14 @@ public:
 
     bool hasAnyLegalMove();
 
-    MovesStruct generateAllLegalMoves(bool isCaptureOnly = false); 
+    // Fills `legalMoves` (resets it first). Use this form when reusing an existing MovesStruct:
+    // assigning the by-value result to one copies all 874 bytes.
+    void generateAllLegalMoves(MovesStruct& legalMoves, bool isCaptureOnly = false);
+    MovesStruct generateAllLegalMoves(bool isCaptureOnly = false) {
+        MovesStruct legalMoves;
+        generateAllLegalMoves(legalMoves, isCaptureOnly);
+        return legalMoves;
+    }
     // MovesStruct generatePseudoLegalMoves();
 
     bool isLegal(const U8 from, const U8 to);

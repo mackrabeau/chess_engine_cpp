@@ -381,8 +381,8 @@ U64 Game::getPinnedMask(int square, U8 /*colour*/){
 }
 
 
-MovesStruct Game::generateAllLegalMoves(bool isCaptureOnly) {    
-    MovesStruct legalMoves;
+void Game::generateAllLegalMoves(MovesStruct& legalMoves, bool isCaptureOnly) {
+    legalMoves.count = 0;
 
     inMoveGeneration = true;
 
@@ -420,8 +420,7 @@ MovesStruct Game::generateAllLegalMoves(bool isCaptureOnly) {
     checkers = 0ULL;  // reset pinned pieces for next search
 
     inMoveGeneration = false;
-    return legalMoves;
-};
+}
 
 void Game::generateLegalMovesForPiece(
     enumPiece pieceType, int square, MovesStruct& legalMoves, U64& friendlyPieces, U64& enemyAttacks, int kingSquare, bool inCheck, bool isCaptureOnly
