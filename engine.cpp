@@ -271,6 +271,7 @@ SearchResult runIterativeSearch(Game& game, const GoSettings& settings, const st
 
     resetSearchStats();
     resetStopSearchFlag();
+    g_transpositionTable.newSearch();
 
     const int targetDepth = (settings.depth > 0) ? std::min(settings.depth, MAX_SEARCH_DEPTH) : MAX_SEARCH_DEPTH;
     const std::vector<Move>* filterPtr = rootFilter.empty() ? nullptr : &rootFilter;
