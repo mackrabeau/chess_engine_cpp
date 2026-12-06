@@ -148,10 +148,10 @@ private:
     HistoryNode* historyHead; // pointer to the head of the history linked list
     HistoryNode* historyTail; // pointer to the tail of the history linked list
 
-    U64 cachedPinnedPieces = 0ULL;
-    U64 cachedPinnedMasks[64] = {0ULL};
-
+    // set by getPinnedPieces() at the start of generateAllLegalMoves; pinMasks is valid only
+    // for squares in currentPinnedPieces
     U64 currentPinnedPieces = 0ULL;
+    U64 pinMasks[64];
 
     // pieces currently putting the king in check
     U64 checkers = 0ULL;

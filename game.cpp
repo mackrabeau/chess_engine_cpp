@@ -327,23 +327,19 @@ bool Game::isRepetition(int occurrences) const {
     return false;
 }
 
+// Computes the friendly pieces pinned to the king and, for each, the ray it may move along
+// (king..pinner inclusive). Called once per generateAllLegalMoves; fills pinMasks[] only for
+// squares set in the returned bitboard.
 U64 Game::getPinnedPieces(U8 colour){
-    if (cachedPinnedPieces != 0ULL) return cachedPinnedPieces;
-
     U8 enemyColour = (colour == nWhite) ? nBlack : nWhite;
-    // Early exit: if no enemy sliding pieces, no pins possible
-    U64 enemySliding = (enemyColour == nWhite) ?
-        (board.getWhiteBishops() | board.getWhiteRooks() | board.getWhiteQueens()) :
-        (board.getBlackBishops() | board.getBlackRooks() | board.getBlackQueens());
-    
-    if (!enemySliding) {
-        cachedPinnedPieces = 0ULL;  // Explicitly set to 0
-        return 0ULL;
-    }
+    U64 enemyDiag = (enemyColour == nWhite) ?
+        (board.getWhiteBishops() | board.getWhiteQueens()) :
+        (board.getBlackBishops() | board.getBlackQueens());
+    U64 enemyOrth = (enemyColour == nWhite) ?
+        (board.getWhiteRooks() | board.getWhiteQueens()) :
+        (board.getBlackRooks() | board.getBlackQueens());
+    if (!(enemyDiag | enemyOrth)) return 0ULL;
 
-    U64 pinnedPieces = 0ULL;
-
-    // get king square
     U64 kingBB = (colour == nWhite) ? board.getWhiteKing() : board.getBlackKing();
     if (!kingBB) return 0ULL;
     int kingSquare = __builtin_ctzll(kingBB);
@@ -352,131 +348,36 @@ U64 Game::getPinnedPieces(U8 colour){
 
     U64 occupied = board.getAllPieces();
     U64 friendlyPieces = board.getFriendlyPieces();
+    U64 pinnedPieces = 0ULL;
 
-    U64 enemyBishopsQueens = (enemyColour == nWhite) ? 
-        board.getWhiteBishops() | board.getWhiteQueens() : 
-        board.getBlackBishops() | board.getBlackQueens();
+    for (int pass = 0; pass < 2; ++pass) {
+        U64 sliders = pass == 0 ? enemyDiag : enemyOrth;
+        while (sliders) {
+            int enemySquare = __builtin_ctzll(sliders);
+            sliders &= sliders - 1;
 
-    while (enemyBishopsQueens) {
-        int enemySquare = __builtin_ctzll(enemyBishopsQueens);
-        enemyBishopsQueens &= enemyBishopsQueens - 1;
+            int dr = enemySquare / 8 - kingRow;
+            int dc = enemySquare % 8 - kingCol;
+            bool aligned = pass == 0 ? (abs(dr) == abs(dc)) : (dr == 0 || dc == 0);
+            if (!aligned) continue;
 
-        int enemyRow = enemySquare / 8;
-        int enemyCol = enemySquare % 8;
+            U64 ray = tables.rays[kingSquare][enemySquare];
+            if (!ray) continue;
 
-        // only consider diagonals
-        if (abs(enemyRow - kingRow) != abs(enemyCol - kingCol)) continue;
+            U64 interior = ray & ~((1ULL << kingSquare) | (1ULL << enemySquare));
+            U64 blockers = interior & occupied;
+            if (__builtin_popcountll(blockers) != 1 || !(blockers & friendlyPieces)) continue;
 
-        // ray from king to enemy piece
-        U64 ray = tables.rays[kingSquare][enemySquare];
-        if (!ray) continue;
-
-        // exclude king square and enemysquare to get all squares in between
-        U64 interior = ray & ~((1ULL << kingSquare) | (1ULL << enemySquare));   
-        U64 occupiedInterior = interior & occupied;
-
-        if (__builtin_popcountll(occupiedInterior) != 1) continue; // No Pin!
-
-        if (occupiedInterior & friendlyPieces) {
-            pinnedPieces |= (occupiedInterior & friendlyPieces);
+            pinnedPieces |= blockers;
+            pinMasks[__builtin_ctzll(blockers)] = ray;
         }
     }
-
-    U64 enemyRooksQueens = (enemyColour == nWhite) ? 
-        board.getWhiteRooks() | board.getWhiteQueens() : 
-        board.getBlackRooks() | board.getBlackQueens();
-
-    while (enemyRooksQueens) {
-        int enemySquare = __builtin_ctzll(enemyRooksQueens);
-        enemyRooksQueens &= enemyRooksQueens - 1;
-
-        int enemyRow = enemySquare / 8;
-        int enemyCol = enemySquare % 8;
-
-        // only consider straight lines
-        if (!((enemyCol - kingCol == 0) || (enemyRow - kingRow == 0))) continue;
-
-        // ray from king to enemy piece
-        U64 ray = tables.rays[kingSquare][enemySquare];
-        if (!ray) continue;
-
-        // exclude king square and enemysquare to get all squares in between
-        U64 interior = ray & ~((1ULL << kingSquare) | (1ULL << enemySquare));   
-        U64 occupiedInterior = interior & occupied;
-
-        if (__builtin_popcountll(occupiedInterior) != 1) continue; // No Pin!
-
-        if (occupiedInterior & friendlyPieces) {
-            pinnedPieces |= (occupiedInterior & friendlyPieces);
-        }
-    }
-
-    cachedPinnedPieces = pinnedPieces;
     return pinnedPieces;
 }
 
-U64 Game::getPinnedMask(int square, U8 colour){
-    
-    U64 pinnedPieces = getPinnedPieces(colour);
-    if (!(pinnedPieces & (1ULL << square))) {
-        // if not pinned, can move anywhere
-        return 0xFFFFFFFFFFFFFFFFULL;
-    }
-
-    // check if already cached
-    if (cachedPinnedMasks[square] != 0ULL) return cachedPinnedMasks[square];
-
-    // get enemy colour
-    U8 enemyColour = (colour == nWhite) ? nBlack : nWhite;
-
-    // get king square
-    U64 kingBB = (colour == nWhite) ? board.getWhiteKing() : board.getBlackKing();
-    if (!kingBB) return 0xFFFFFFFFFFFFFFFFULL; // should always be a king on the board
-    int kingSquare = __builtin_ctzll(kingBB);
-
-    U64 pinMask = 0ULL;
-
-    // check enemy bishops and queens
-    U64 enemyBishopsQueens = (enemyColour == nWhite) ?
-        (board.getWhiteBishops() | board.getWhiteQueens()) :
-        (board.getBlackBishops() | board.getBlackQueens());
-    
-    while (enemyBishopsQueens) {
-        int enemySquare = __builtin_ctzll(enemyBishopsQueens);
-        enemyBishopsQueens &= enemyBishopsQueens - 1;
-        
-        // use precomputed ray
-        U64 ray = tables.rays[kingSquare][enemySquare];
-
-        // if pinned square is on this ray
-        if (ray & (1ULL << square)) {
-            pinMask = ray;
-            break;
-        }
-    }
-
-    if (!pinMask) {
-        U64 enemyRooksQueens = (enemyColour == nWhite) ?
-            (board.getWhiteRooks() | board.getWhiteQueens()) :
-            (board.getBlackRooks() | board.getBlackQueens());
-        
-        while (enemyRooksQueens) {
-            int enemySquare = __builtin_ctzll(enemyRooksQueens);
-            enemyRooksQueens &= enemyRooksQueens - 1;
-
-            // use precomputed ray
-            U64 ray = tables.rays[kingSquare][enemySquare];
-
-            // if pinned square is on this ray
-            if (ray & (1ULL << square)) {
-                pinMask = ray;
-                break;
-            }
-        }
-    }
-
-    cachedPinnedMasks[square] = pinMask;
-    return pinMask;
+// Only valid during move generation, for a square in currentPinnedPieces.
+U64 Game::getPinnedMask(int square, U8 /*colour*/){
+    return pinMasks[square];
 }
 
 
@@ -945,9 +846,6 @@ void Game::pushMove(Move move) {
     const U8 to = getTo(move); // extract to square, mask to 6 bits
     const enumPiece piece = board.getPieceType(from);
 
-    // invalidate cached pinned pieces and masks
-    cachedPinnedPieces = 0ULL;
-    memset(cachedPinnedMasks, 0ULL, sizeof(cachedPinnedMasks));
 
     if (useStackHistory) {
         if (searchDepth >= MAX_GAME_HISTORY) {
@@ -1090,9 +988,6 @@ void Game::popMove() {
 
     BoardState prevState;
 
-    // invalidate cached pinned pieces and masks
-    cachedPinnedPieces = 0ULL;
-    memset(cachedPinnedMasks, 0ULL, sizeof(cachedPinnedMasks));
 
     if (useStackHistory) {
         // stack --> fast move generation
