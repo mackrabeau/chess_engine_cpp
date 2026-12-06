@@ -36,7 +36,7 @@ struct GoSettings {
 };
 
 struct SearchResult {
-    Move bestMove;
+    Move bestMove = MOVE_NONE;
     int depthReached = 0;
 };
 
@@ -276,14 +276,40 @@ SearchResult runIterativeSearch(Game& game, const GoSettings& settings, const st
     const std::vector<Move>* filterPtr = rootFilter.empty() ? nullptr : &rootFilter;
 
     for (int depth = 1; depth <= targetDepth; ++depth) {
-        Move bestAtDepth = searchAtDepth(game, depth, filterPtr);
+        int score = 0;
+        // MOVE_NONE means the stop came before any root move finished at this depth;
+        // otherwise the move is safe to use even from an interrupted iteration (see searchAtDepth)
+        Move bestAtDepth = searchAtDepth(game, depth, filterPtr, &score);
+        const bool stopped = isTimeUp();
         if (bestAtDepth != MOVE_NONE) {
             result.bestMove = bestAtDepth;
-            result.depthReached = depth;
+            if (!stopped) {
+                result.depthReached = depth;
+                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - g_searchStartTime).count();
+                std::string scoreStr = "cp " + std::to_string(score);
+                if (score > MATE_THRESHOLD) scoreStr = "mate " + std::to_string((MATE_VALUE - score + 1) / 2);
+                else if (score < -MATE_THRESHOLD) scoreStr = "mate -" + std::to_string((MATE_VALUE + score) / 2);
+                std::cout << "info depth " << depth << " score " << scoreStr
+                          << " nodes " << g_nodeCount << " time " << ms
+                          << " pv " << moveToString(bestAtDepth) << std::endl;
+            }
         }
 
-        if (isTimeUp()) {
+        if (stopped) {
             break;
+        }
+    }
+
+    // stopped before depth 1 finished: still return a legal move rather than "0000"
+    if (result.bestMove == MOVE_NONE) {
+        MovesStruct legal = game.generateAllLegalMoves();
+        for (int i = 0; i < legal.getNumMoves(); ++i) {
+            Move move = legal.getMove(i);
+            if (rootFilter.empty() || std::find(rootFilter.begin(), rootFilter.end(), move) != rootFilter.end()) {
+                result.bestMove = move;
+                break;
+            }
         }
     }
 

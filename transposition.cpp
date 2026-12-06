@@ -37,43 +37,6 @@ void TranspositionTable::clear() {
     }
 }
 
-bool TranspositionTable::probe(U64 key, int alpha, int beta, int depth, int& score) {
-    size_t index = key & sizeMask;
-    TTEntry& entry = entries[index];
-
-    if (entry.key != key) {
-        return false; // not found
-    }
-
-    if (entry.depth < depth) {
-        return false; // not deep enough
-    }
-
-    int storedScore = entry.score;
-
-    switch (entry.flag) {
-        case TT_EXACT:
-            score = storedScore;
-            return true;  // Exact score - always usable
-            
-        case TT_LOWER:  // Lower bound (score >= beta)
-            if (storedScore >= beta) {
-                score = storedScore;
-                return true;  // Beta cutoff
-            }
-            break;
-
-        case TT_UPPER:  // Upper bound (score <= alpha)
-            if (storedScore <= alpha) {
-                score = storedScore;
-                return true;  // Alpha cutoff
-            }
-            break;
-    }
-    
-    return false;
-}
-
 void TranspositionTable::store(U64 key, int score, int depth, TTFlag flag, Move bestMove) {
     if (depth < 0) depth = 0; // Prevent negative depths
 

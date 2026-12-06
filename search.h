@@ -3,61 +3,56 @@
 
 #include "evaluation.h"
 #include "transposition.h"
-#include <unordered_map>
 #include <vector>
 #include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <string>
 
 const int MATE_VALUE = 30000;
-const int MATE_THRESHOLD = 29000;  
+const int MATE_THRESHOLD = 29000;
 const int STALEMATE_VALUE = 0;
 
-extern long g_nodeCount;
-extern long g_ttHits;
-extern long g_ttProbes;
+const int MAX_SEARCH_DEPTH = 50;
+// hard cap on ply from the root, quiescence included; must stay below Game::MAX_GAME_HISTORY
+const int MAX_PLY = 128;
+
+extern int64_t g_nodeCount;
+extern int64_t g_ttHits;
+extern int64_t g_ttProbes;
 
 extern std::chrono::steady_clock::time_point g_searchStartTime;
-extern long g_timeLimit;
-extern long g_nodeLimit;
+extern long g_timeLimit;      // ms
+extern int64_t g_nodeLimit;   // <= 0 means no limit
 
-const int MAX_SEARCH_DEPTH = 50;
-extern Move killerMoves[MAX_SEARCH_DEPTH][2];
-
-// record search tree for debugging
-extern std::vector<std::string> g_searchTree;
-extern int g_currentPly;
-extern bool g_recordSearchTree;
-extern size_t g_searchTreeMaxLines;
+extern Move killerMoves[MAX_PLY][2];
 
 using namespace evaluation;
 
-void startSearchTree();
-void stopAndPrintSearchTree(size_t maxLines = 100000);
-void recordEntry(const Game& game, int depth, int alpha, int beta);
-void recordExit(const Game& game, int depth, int score);
-
+// true once the search has been told to stop (time, node limit or UCI stop).
+// Scores returned after this point are meaningless and must not be stored or used.
 bool isTimeUp();
 void requestStopSearch();
 void resetStopSearchFlag();
 bool isStopSearchRequested();
-void setNodeLimit(long limit);
+void setNodeLimit(int64_t limit);
 
-Move searchAtDepth(Game& game, int depth, const std::vector<Move>* rootFilter = nullptr);
-int quiescenceSearch(int alpha, int beta, Game& game, int qDepth);
-int alphabeta(int alpha, int beta, int depth, Game& game);
-int getTerminalValue(Game& game);
+// Searches the root to `depth`. Returns the best move among root moves whose search finished,
+// or MOVE_NONE if the search was stopped before the first root move finished.
+// `scoreOut` (optional) receives the score of the returned move, side-to-move perspective.
+Move searchAtDepth(Game& game, int depth, const std::vector<Move>* rootFilter = nullptr, int* scoreOut = nullptr);
+int alphabeta(int alpha, int beta, int depth, Game& game, int ply);
+int quiescenceSearch(int alpha, int beta, Game& game, int ply);
 void resetSearchStats();
 void printSearchStats();
 
-int adjustMateScore(int score, int ply);
-int restoreMateScore(int score, int ply);
-void updateKillerMove(Move move, int depth);
-bool isKillerMove(Move move, int depth);
+// Mate scores are root-relative in search (-MATE_VALUE + ply) and node-relative in the TT.
+int scoreToTT(int score, int ply);
+int scoreFromTT(int score, int ply);
 
 static inline int evalForSide(const Game& game) {
     int whiteScore = evaluateBoard(game.board); // always white-perspective
     return (game.board.gameInfo & 1) ? whiteScore : -whiteScore;
 }
-
-
 
 #endif // SEARCH_H

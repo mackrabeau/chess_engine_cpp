@@ -75,7 +75,7 @@ void test_checkmate_stalemate() {
 
 void test_special_moves_exist() {
 	{
-		Game game("8/8/8/3pP3/8/8/8/8 w - d6 0 1");
+		Game game("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
 		MovesStruct legalMoves = game.generateAllLegalMoves();
 		bool foundEnPassant = false;
 		for (int i = 0; i < legalMoves.getNumMoves(); ++i) {
@@ -85,6 +85,15 @@ void test_special_moves_exist() {
 			}
 		}
 		expect(foundEnPassant, "Expected a legal en-passant capture");
+	}
+
+	{
+		// b5xc6 e.p. would remove both pawns from rank 5 and expose Ka5 to the rook on h5
+		Game game("8/8/8/KPp4r/8/8/8/7k w - c6 0 1");
+		MovesStruct legalMoves = game.generateAllLegalMoves();
+		for (int i = 0; i < legalMoves.getNumMoves(); ++i) {
+			expect(!isEPCapture(legalMoves.getMove(i)), "En-passant that exposes the king along the rank must be illegal");
+		}
 	}
 
 	{
@@ -104,7 +113,7 @@ void test_special_moves_exist() {
 	}
 
 	{
-		Game game("8/P7/8/8/8/8/8/8 w - - 0 1");
+		Game game("4k3/P7/8/8/8/8/8/4K3 w - - 0 1");
 		MovesStruct legalMoves = game.generateAllLegalMoves();
 		bool foundPromotion = false;
 
@@ -136,6 +145,61 @@ void test_insufficient_material() {
 
 	Game krVsK("8/8/8/8/8/8/8/KR5k w - - 0 1");
 	expect(!krVsK.isInsufficientMaterial(), "K+R vs K should not be insufficient material");
+}
+
+bool playMoveString(Game& game, const std::string& moveStr) {
+	MovesStruct legal = game.generateAllLegalMoves();
+	for (int i = 0; i < legal.getNumMoves(); ++i) {
+		if (moveToString(legal.getMove(i)) == moveStr) {
+			game.pushMove(legal.getMove(i));
+			return true;
+		}
+	}
+	return false;
+}
+
+void test_draw_rules() {
+	// knight shuffle: every 4 plies the start position recurs
+	const char* cycle[4] = {"b1c3", "g1f3", "c3b1", "f3g1"};
+	{
+		Game game("K6k/8/8/8/8/8/8/1N4n1 w - - 0 1");
+		for (int i = 0; i < 100; ++i) {
+			expect(playMoveString(game, cycle[i % 4]), "knight shuffle move should be legal");
+		}
+		expect(game.board.getHalfMoveClock() == 100, "halfmove clock should be 100 after 100 quiet plies");
+		expect(game.isFiftyMoveRule(), "50-move rule should fire at 100 plies");
+		expect(game.isThreefoldRepetition(), "position repeated 26 times should be a threefold repetition");
+	}
+	{
+		Game game("K6k/8/8/8/8/8/8/1N4n1 w - - 99 1");
+		expect(!game.isFiftyMoveRule(), "clock 99 is not yet a 50-move draw");
+		expect(playMoveString(game, "b1c3"), "b1c3 should be legal");
+		expect(game.isFiftyMoveRule(), "clock 100 is a 50-move draw");
+		Game fromFen("K6k/8/8/8/8/8/8/1N4n1 w - - 120 1");
+		expect(fromFen.board.getHalfMoveClock() == 120, "FEN halfmove clock above 63 should survive");
+	}
+	{
+		// repetition across the game history (linked list) and the search stack (fast mode)
+		Game game("K6k/8/8/8/8/8/8/1N4n1 w - - 0 1");
+		playMoveString(game, "b1c3");
+		playMoveString(game, "g1f3");
+		game.enableFastMode();
+		playMoveString(game, "c3b1");
+		playMoveString(game, "f3g1");
+		expect(game.isRepetition(2), "twofold repetition across history and search stack");
+		expect(!game.isThreefoldRepetition(), "only twofold so far");
+		for (int i = 0; i < 4; ++i) playMoveString(game, cycle[i]);
+		expect(game.isThreefoldRepetition(), "threefold after a second cycle");
+		for (int i = 0; i < 6; ++i) game.popMove();
+		game.disableFastMode();
+	}
+}
+
+void test_game_state_terminal() {
+	Game mate("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 0 3");
+	expect(mate.getGameState() == CHECKMATE, "fool's mate should be CHECKMATE");
+	Game stale("7k/4N1r1/8/6N1/8/8/8/B1K5 b - - 0 1"); // only black piece is a pinned rook
+	expect(stale.getGameState() == STALEMATE, "pinned-rook position should be STALEMATE");
 }
 
 void verifyHashConsistencyOnAllMoves(const std::string& fen) {
@@ -229,6 +293,8 @@ int main() {
 	runTest("checkmate_stalemate", test_checkmate_stalemate);
 	runTest("special_moves", test_special_moves_exist);
 	runTest("insufficient_material", test_insufficient_material);
+	runTest("draw_rules", test_draw_rules);
+	runTest("game_state_terminal", test_game_state_terminal);
 	runTest("make_unmake_hash_invariants", test_make_unmake_and_hash_invariants);
 	runTest("perft_reference_nodes", test_perft_reference_nodes);
 

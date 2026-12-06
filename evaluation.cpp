@@ -6,42 +6,32 @@ namespace evaluation {
 
 const int INIT_TOTAL = Pwt * 16 + Nwt * 4 + Bwt * 4 + Rwt * 4 + Qwt * 2;
 
-int evaluateBoard(const Board& board) {
-
-    U64 pieces = board.getAllPieces();
-    
+// The PSTs in types.h are written rank 8 first (as you read a diagram), from white's point of view.
+// With a1 = 0, white looks up table[sq ^ 56]; black's view is the vertical mirror, so it looks up table[sq].
+static inline int pstSum(U64 whiteBB, U64 blackBB, const int* table) {
     int score = 0;
-
-    while (pieces) {
-        int square = __builtin_ctzll(pieces);  // get the least significant set bit
-        pieces &= pieces - 1;                  // remove the least significant set bit
-
-        enumPiece pieceType = board.getPieceType(square);
-        enumPiece pieceColour = board.getColourType(square);
-
-        switch (pieceType) {
-            case nPawns:
-                pieceColour == nWhite ? score += wpTable[square] : score -= bpTable[square]; // Add pawn evaluation logic
-                break;
-            case nKnights:
-                pieceColour == nWhite ? score += wnTable[square] : score -= bnTable[square]; // Add knight evaluation logic
-                break;
-            case nBishops:
-                pieceColour == nWhite ? score += wbTable[square] : score -= bbTable[square]; // Add bishop evaluation logic
-                break;
-            case nRooks:
-                pieceColour == nWhite ? score += wrTable[square] : score -= brTable[square]; // Add rook evaluation logic
-                break;
-            case nQueens:
-                pieceColour == nWhite ? score += wqTable[square] : score -= bqTable[square]; // Add queen evaluation logic
-                break;
-            case nKings:
-                pieceColour == nWhite ? score += wkMidTable[square] : score -= bkMidTable[square]; // Add king evaluation logic
-                break;
-            default:
-                break;
-        }
+    while (whiteBB) {
+        score += table[__builtin_ctzll(whiteBB) ^ 56];
+        whiteBB &= whiteBB - 1;
     }
+    while (blackBB) {
+        score -= table[__builtin_ctzll(blackBB)];
+        blackBB &= blackBB - 1;
+    }
+    return score;
+}
+
+int evaluateBoard(const Board& board) {
+    const U64 white = board.pieceBB[nWhite];
+    const U64 black = board.pieceBB[nBlack];
+
+    int score = 0;
+    score += pstSum(board.pieceBB[nPawns] & white, board.pieceBB[nPawns] & black, wpTable);
+    score += pstSum(board.pieceBB[nKnights] & white, board.pieceBB[nKnights] & black, wnTable);
+    score += pstSum(board.pieceBB[nBishops] & white, board.pieceBB[nBishops] & black, wbTable);
+    score += pstSum(board.pieceBB[nRooks] & white, board.pieceBB[nRooks] & black, wrTable);
+    score += pstSum(board.pieceBB[nQueens] & white, board.pieceBB[nQueens] & black, wqTable);
+    score += pstSum(board.pieceBB[nKings] & white, board.pieceBB[nKings] & black, wkMidTable);
 
     return score + materialScore(board);
 

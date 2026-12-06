@@ -136,6 +136,12 @@ public:
         return (gameInfo & MOVE_MASK) >> MOVE_SHIFT; // extract the halfmove clock from game info
     }
 
+    inline void setHalfMoveClock(int clock) {
+        if (clock < 0) clock = 0;
+        if (clock > MAX_HALFMOVE_CLOCK) clock = MAX_HALFMOVE_CLOCK;
+        gameInfo = (gameInfo & ~MOVE_MASK) | ((clock << MOVE_SHIFT) & MOVE_MASK);
+    }
+
     inline enumPiece getPieceType(int square) const {
         U64 squareBB = 1ULL << square;
 

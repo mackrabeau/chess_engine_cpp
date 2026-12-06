@@ -8,14 +8,16 @@ HEADERS := bitboard.h board.h game.h move.h movetables.h evaluation.h search.h t
 ENGINE_SRC := engine.cpp $(SRC)
 PERFT_SRC := perft.cpp $(SRC)
 TEST_SRC := testing/test_runner.cpp $(SRC)
+BENCH_SRC := testing/bench.cpp $(SRC)
 
 ENGINE_OBJ := $(ENGINE_SRC:.cpp=.o)
 PERFT_OBJ := $(PERFT_SRC:.cpp=.o)
 TEST_OBJ := $(TEST_SRC:.cpp=.o)
+BENCH_OBJ := $(BENCH_SRC:.cpp=.o)
 
-.PHONY: all clean engine perft tests
+.PHONY: all clean engine perft tests bench
 
-all: engine perft tests
+all: engine perft tests bench
 
 engine: $(ENGINE_OBJ)
 	$(CC) $(CXXFLAGS) -o engine $(ENGINE_OBJ)
@@ -26,10 +28,13 @@ perft: $(PERFT_OBJ)
 tests: $(TEST_OBJ)
 	$(CC) $(CXXFLAGS) -o tests $(TEST_OBJ)
 
+bench: $(BENCH_OBJ)
+	$(CC) $(CXXFLAGS) -o bench $(BENCH_OBJ)
+
 %.o: %.cpp $(HEADERS)
 	$(CC) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 clean:
-	rm -f $(ENGINE_OBJ) $(PERFT_OBJ) $(TEST_OBJ) engine perft tests
+	rm -f $(ENGINE_OBJ) $(PERFT_OBJ) $(TEST_OBJ) $(BENCH_OBJ) engine perft tests bench
 
 

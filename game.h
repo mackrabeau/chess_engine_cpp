@@ -86,7 +86,10 @@ public:
     void enableFastMode();
     void disableFastMode();
 
-    bool isThreefoldRepetition() const;
+    bool isThreefoldRepetition() const { return isRepetition(3); }
+    // true if the current position occurred `occurrences` times (counting itself) since the last
+    // irreversible move. Search uses isRepetition(2).
+    bool isRepetition(int occurrences) const;
     bool isFiftyMoveRule() const;
     bool isInsufficientMaterial() const;
     GameState checkForMateOrStaleMate();
@@ -125,7 +128,10 @@ private:
     bool useStackHistory = false;
 
     // stack of board states for move history
-    static const int MAX_GAME_HISTORY = 64; // max search depth for the engine
+public:
+    // stack history capacity; search keeps ply below this (MAX_PLY in search.h)
+    static const int MAX_GAME_HISTORY = 256;
+private:
     BoardState searchHistory[MAX_GAME_HISTORY]; // history of board states for search
     int searchDepth = 0; // current size of the search history
 
@@ -174,8 +180,6 @@ private:
     void addMovesToStructFast(enumPiece pieceType, MovesStruct& legalMoves, int square, U64& movesBB);
 
     void addPawnMovesToStructFast(MovesStruct& legalMoves, int square, U64& movesBB); 
-    
-    bool hasLegalMoveFromSquare(enumPiece pieceType, U64& friendlyPieces, U64& enemyAttacks, int square);
 
 };
 

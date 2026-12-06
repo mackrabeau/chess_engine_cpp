@@ -104,12 +104,14 @@ constexpr U16 WQ_CASTLE      = 0x4;      // bit 2 (white-queen castle)
 constexpr U16 BK_CASTLE      = 0x8;      // bit 3 (black-king castle)
 constexpr U16 BQ_CASTLE      = 0x10;     // bit 4 (black-queen castle)
 
-constexpr U16 MOVE_MASK      = 0x7E0;    // bits 5-10 (6 bits for move count)
+// halfmove clock: 7 bits (max 127, saturates). The 50-move rule needs 100.
+constexpr U16 MOVE_MASK      = 0xFE0;    // bits 5-11
 constexpr U8 MOVE_SHIFT     = 5;
+constexpr int MAX_HALFMOVE_CLOCK = 127;
 
-constexpr U16 EP_IS_SET   = (1 << 11);      // bit 11
-constexpr U16 EP_FILE_MASK = (0x7 << 12);   // bits 12-14 (3 bits for file)
-constexpr U8 EP_FILE_SHIFT = 12;
+constexpr U16 EP_IS_SET   = (1 << 12);      // bit 12
+constexpr U16 EP_FILE_MASK = (0x7 << 13);   // bits 13-15 (3 bits for file)
+constexpr U8 EP_FILE_SHIFT = 13;
 
 // White king-side castle (e1 to g1): squares f1 (5), g1 (6)
 constexpr U64 WK_CASTLE_MASK  = (1ULL << 5) | (1ULL << 6);
@@ -123,6 +125,7 @@ constexpr U64 BQ_CASTLE_MASK = (1ULL << 59) | (1ULL << 58) | (1ULL << 57);
 
 //  ====== EVALUATION CONSTANTS =====
 // these should be moved soon
+// PSTs are written rank 8 first from white's view: white indexes table[sq ^ 56], black indexes table[sq].
 
 // white pawn table 
 const int wpTable[64] = {
@@ -136,16 +139,6 @@ const int wpTable[64] = {
     0,  0,  0,  0,  0,  0,  0,  0
 };
 
-const int bpTable[64] = {
-    0,  0,  0,  0,  0,  0,  0,  0,
-    5, 10, 10,-20,-20, 10, 10,  5,
-    5, -5,-10,  0,  0,-10, -5,  5,
-    0,  0,  0, 20, 20,  0,  0,  0,
-    5,  5, 10, 25, 25, 10,  5,  5,
-    10, 10, 20, 30, 30, 20, 10, 10,
-    50, 50, 50, 50, 50, 50, 50, 50,
-    0,  0,  0,  0,  0,  0,  0,  0
-};
 
 // white knight table
 const int wnTable[64] = {
@@ -156,18 +149,6 @@ const int wnTable[64] = {
     -30,  0, 15, 20, 20, 15,  0,-30,
     -30,  5, 10, 15, 15, 10,  5,-30,
     -40,-20,  0,  5,  5,  0,-20,-40,
-    -50,-40,-30,-30,-30,-30,-40,-50
-};
-
-// black knight table (mirror of white)
-const int bnTable[64] = {
-    -50,-40,-30,-30,-30,-30,-40,-50,
-    -40,-20,  0,  5,  5,  0,-20,-40,
-    -30,  5, 10, 15, 15, 10,  5,-30,
-    -30,  0, 15, 20, 20, 15,  0,-30,
-    -30,  5, 15, 20, 20, 15,  5,-30,
-    -30,  0, 10, 15, 15, 10,  0,-30,
-    -40,-20,  0,  0,  0,  0,-20,-40,
     -50,-40,-30,-30,-30,-30,-40,-50
 };
 
@@ -183,17 +164,6 @@ const int wbTable[64] = {
     -20,-10,-10,-10,-10,-10,-10,-20,
 };
 
-// black bishop table
-const int bbTable[64] = {
-    -20,-10,-10,-10,-10,-10,-10,-20,
-    -10,  5,  0,  0,  0,  0,  5,-10,
-    -10, 10, 10, 10, 10, 10, 10,-10,
-    -10,  0, 10, 10, 10, 10,  0,-10,
-    -10,  5,  5, 10, 10,  5,  5,-10,
-    -10,  0,  5, 10, 10,  5,  0,-10,
-    -10,  0,  0,  0,  0,  0,  0,-10,
-    -20,-10,-10,-10,-10,-10,-10,-20,
-};
 
 // white rook table
 const int wrTable[64] = {
@@ -207,17 +177,6 @@ const int wrTable[64] = {
      0,  0,  0,  5,  5,  0,  0,  0
 };
 
-// black rook table
-const int brTable[64] = {
-     0,  0,  0,  5,  5,  0,  0,  0,
-    -5,  0,  0,  0,  0,  0,  0, -5,
-    -5,  0,  0,  0,  0,  0,  0, -5,
-    -5,  0,  0,  0,  0,  0,  0, -5,
-    -5,  0,  0,  0,  0,  0,  0, -5,
-    -5,  0,  0,  0,  0,  0,  0, -5,
-     0,  0,  0,  0,  0,  0,  0,  0,
-     5, 10, 10, 10, 10, 10, 10,  5
-};
 
 // white queen table
 const int wqTable[64] = {
@@ -231,17 +190,6 @@ const int wqTable[64] = {
     -20,-10,-10, -5, -5,-10,-10,-20
 };
 
-// black queen table
-const int bqTable[64] = {
-    -20,-10,-10, -5, -5,-10,-10,-20,
-    -10,  0,  5,  0,  0,  0,  0,-10,
-    -10,  5,  5,  5,  5,  5,  0,-10,
-      0,  0,  5,  5,  5,  5,  0, -5,
-     -5,  0,  5,  5,  5,  5,  0, -5,
-    -10,  0,  5,  5,  5,  5,  0,-10,
-    -10,  0,  0,  0,  0,  0,  0,-10,
-    -20,-10,-10, -5, -5,-10,-10,-20
-};
 
 // white king middle game table
 const int wkMidTable[64] = {
@@ -253,17 +201,6 @@ const int wkMidTable[64] = {
     -10,-20,-20,-20,-20,-20,-20,-10,
      20, 20,  0,  0,  0,  0, 20, 20,
      20, 30, 10,  0,  0, 10, 30, 20
-}; 
-// black king middle game table
-const int bkMidTable[64] = {
-     20, 30, 10,  0,  0, 10, 30, 20,
-     20, 20,  0,  0,  0,  0, 20, 20,
-    -10,-20,-20,-20,-20,-20,-20,-10,
-    -20,-30,-30,-40,-40,-30,-30,-20,
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -30,-40,-40,-50,-50,-40,-40,-30,
-    -30,-40,-40,-50,-50,-40,-40,-30,
 }; 
 
 // white king end game table
@@ -278,17 +215,6 @@ const int wkEndTable[64] = {
     -50,-30,-30,-30,-30,-30,-30,-50
 };
 
-// black king end game table
-const int bkEndTable[64] = {
-    -50,-40,-30,-20,-20,-30,-40,-50,
-    -30,-30,  0,  0,  0,  0,-30,-30,
-    -30,-10, 20, 30, 30, 20,-10,-30,
-    -30,-10, 30, 40, 40, 30,-10,-30,
-    -30,-10, 30, 40, 40, 30,-10,-30,
-    -30,-10, 20, 30, 30, 20,-10,-30,
-    -30,-20,-10,  0,  0,-10,-20,-30,
-    -50,-40,-30,-20,-20,-30,-40,-50
-};
 
 
 #endif // TYPES_H

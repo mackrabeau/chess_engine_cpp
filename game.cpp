@@ -1,6 +1,8 @@
 #include "game.h"
 #include "bitboard.h"
 
+#include <cstring>
+
 using namespace std;
 
 void Game::enableFastMode() {
@@ -16,39 +18,10 @@ void Game::disableFastMode() {
     useStackHistory = false;
 }
 
+// Uses the full generator so pins and checkers are set up correctly. Not used by search
+// (alphabeta detects mate/stalemate from its own move list), only by getGameState().
 bool Game::hasAnyLegalMove() {
-    bool oldInMoveGeneration = inMoveGeneration;
-    inMoveGeneration = true; // prevent recursive calls to hasAnyLegalMove
-
-    U64 pieces = board.getFriendlyPieces();
-    U64 friendlyPieces = pieces;
-    U64 enemyAttacks = attackedBB(board.enemyColour());
-
-    while (pieces) {
-        int square = __builtin_ctzll(pieces);  // get the least significant set bit
-        pieces &= pieces - 1;                  // remove the least significant set bit
-
-        enumPiece pieceType = board.getPieceType(square);
-        if (pieceType != nEmpty) {
-            if (hasLegalMoveFromSquare(pieceType, friendlyPieces, enemyAttacks, square)) {
-                inMoveGeneration = oldInMoveGeneration;
-                return true;
-            }
-        }
-    }
-
-    inMoveGeneration = oldInMoveGeneration;
-    return false;
-}
-
-bool Game::hasLegalMoveFromSquare(enumPiece pieceType, U64& friendlyPieces, U64& enemyAttacks, int square) {
-
-    MovesStruct legalMoves;
-    int kingSquare = __builtin_ctzll( (board.friendlyColour() == nWhite) ? board.getWhiteKing() : board.getBlackKing());
-    
-    generateLegalMovesForPiece(pieceType, square, legalMoves, friendlyPieces, enemyAttacks, kingSquare, true); // only called while in check
-
-    return (legalMoves.count != 0);
+    return generateAllLegalMoves().getNumMoves() > 0;
 }
 
 GameState Game::getGameState() {
@@ -249,7 +222,7 @@ GameState Game::checkForMateOrStaleMate() {
 
 bool Game::isFiftyMoveRule() const {
     // Check if the halfmove clock is 100 or more
-    return ((board.gameInfo & MOVE_MASK) >> 6) >= 100;
+    return board.getHalfMoveClock() >= 100;
 }
 
 bool Game::isInsufficientMaterial() const {
@@ -325,47 +298,30 @@ bool Game::isInsufficientMaterial() const {
     return false;
 }
 
-bool Game::isThreefoldRepetition() const {
-    U64 currentHash = board.getHash();
-    int count = 1; // include current position
+bool Game::isRepetition(int occurrences) const {
+    const U64 currentHash = board.getHash();
+    int count = 1; // the current position
 
-    // only need to check moves before a capture or pawn move,
-    // thus the number of positions needed to search is the half-move clock
-    int numPositions = board.getHalfMoveClock();
+    // Every history entry is the position *before* a move. Only the last `clock` entries can
+    // repeat the current position (anything older is before a capture or pawn move).
+    // A saturated clock means "at least MAX", so scan everything.
+    int remaining = board.getHalfMoveClock();
+    if (remaining >= MAX_HALFMOVE_CLOCK) remaining = 1 << 30;
+    if (remaining < 4 * (occurrences - 1)) return false; // each repeat needs at least 4 plies
 
-    if (numPositions < 2) {
-        return false; // not enough positions to check for repetition
-    }
-
-    // If both storage mechanisms may contain the same most-recent position (common when
-    // seeding the stack from an existing linked-list history), avoid double-counting that one entry.
-    bool skipStackBaseIfDuplicate = false;
-    if (useStackHistory && historyTail != nullptr && searchDepth > 0) {
-        if (searchHistory[0].hash == historyTail->state.hash) {
-            skipStackBaseIfDuplicate = true;
-        }
-        if (--numPositions <= 0) return false; 
-
-    }
-
-    // Scan stack history (newest -> older)
+    // Stack history, newest first. Index 0 is the dummy root entry written by enableFastMode();
+    // its hash equals entry 1 (the position before the first search move), so skip it.
     if (useStackHistory) {
-        int minIndex = skipStackBaseIfDuplicate ? 1 : 0; // skip index 0 if it's the same as linked-list tail
-        for (int i = searchDepth - 1; i >= minIndex; --i) {
-            if (searchHistory[i].hash == currentHash) {
-                if (++count >= 3) return true;
-            }
-            if (--numPositions <= 0) return false; 
+        for (int i = searchDepth - 1; i >= 1; --i) {
+            if (remaining-- <= 0) return false;
+            if (searchHistory[i].hash == currentHash && ++count >= occurrences) return true;
         }
-        // continue to scan linked-list too (older entries may live there)
     }
 
-    // Scan linked-list history (most recent -> oldest)
+    // Linked-list history (game moves before the search root), newest first.
     for (HistoryNode* node = historyTail; node != nullptr; node = node->prev) {
-        if (node->state.hash == currentHash) {
-            if (++count >= 3) return true;
-        }
-        if (--numPositions <= 0) return false; 
+        if (remaining-- <= 0) return false;
+        if (node->state.hash == currentHash && ++count >= occurrences) return true;
     }
 
     return false;
@@ -759,6 +715,21 @@ void Game::generatePawnMovesForSquare(int square, MovesStruct& legalMoves, int k
             movesBB |= (1ULL << epSquare);
         if (board.friendlyColour() == nBlack && row == 3 && abs(col - epCol) == 1 && epRow == 2)
             movesBB |= (1ULL << epSquare);
+
+        // En passant removes two pieces from the capturing pawn's rank (and one from a diagonal),
+        // which the normal pin check can't see: e.g. Ka5 Pb5 pc5 rh5, b5xc6 exposes the king.
+        // Test the resulting occupancy directly against enemy sliders.
+        if (movesBB & (1ULL << epSquare)) {
+            const int capturedSq = (board.friendlyColour() == nWhite) ? epSquare - 8 : epSquare + 8;
+            const U64 occ = (board.getAllPieces() ^ (1ULL << square) ^ (1ULL << capturedSq)) | (1ULL << epSquare);
+            const U64 enemy = board.getEnemyPieces();
+            const U64 queens = board.pieceBB[nQueens] & enemy;
+            const U64 rooksQueens = (board.pieceBB[nRooks] & enemy) | queens;
+            const U64 bishopsQueens = (board.pieceBB[nBishops] & enemy) | queens;
+            if ((getRookAttacks(occ, kingSquare) & rooksQueens) || (getBishopAttacks(occ, kingSquare) & bishopsQueens)) {
+                movesBB &= ~(1ULL << epSquare);
+            }
+        }
     }
 
     // return early to only check for captures
@@ -881,7 +852,17 @@ void Game::addMovesToStructInCheck(enumPiece pieceType, MovesStruct& moves, int 
                 legalSquares |= blockingSquares;
             }
         }
-        
+
+        // a pawn giving check right after its double push can be taken en passant: the capture lands
+        // on the ep square, not on the checker's square
+        if (pieceType == nPawns && checkerPiece == nPawns) {
+            const int epSquare = board.getEnPassantSquare();
+            const int epPawnSquare = (board.friendlyColour() == nWhite) ? epSquare - 8 : epSquare + 8;
+            if (epSquare != -1 && epPawnSquare == checkerSquare) {
+                legalSquares |= (1ULL << epSquare);
+            }
+        }
+
         // filer moves to only legal squares
         movesBB &= legalSquares;
         
@@ -969,6 +950,9 @@ void Game::pushMove(Move move) {
     memset(cachedPinnedMasks, 0ULL, sizeof(cachedPinnedMasks));
 
     if (useStackHistory) {
+        if (searchDepth >= MAX_GAME_HISTORY) {
+            throw std::runtime_error("searchHistory overflow (raise MAX_GAME_HISTORY or lower MAX_PLY)");
+        }
         searchHistory[searchDepth].move = move;
         searchHistory[searchDepth].gameInfo = board.gameInfo;
         searchHistory[searchDepth].hash = board.hash;
@@ -1036,9 +1020,9 @@ void Game::pushMove(Move move) {
 
     // update halfmove clock
     if (isCapture(move) || piece == nPawns){
-       board.gameInfo &= ~MOVE_MASK; // reset halfmove clock
+        board.setHalfMoveClock(0);
     } else {
-        board.gameInfo = (board.gameInfo & ~MOVE_MASK) | (((((board.gameInfo & MOVE_MASK) >> 6) + 1) << 6) & MOVE_MASK);
+        board.setHalfMoveClock(board.getHalfMoveClock() + 1); // saturates at MAX_HALFMOVE_CLOCK
     }
 
     board.updateCasltingRights(piece, colour, from); // update castling rights

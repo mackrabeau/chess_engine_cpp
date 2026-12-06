@@ -51,8 +51,7 @@ Board::Board(const std::string& fen){
     // 4. Move count (halfmove clock)
     if (!halfmovePart.empty()) {
         int moveCount = std::stoi(halfmovePart);
-        gameInfo &= ~MOVE_MASK;
-        gameInfo |= (moveCount << 6) & MOVE_MASK;
+        setHalfMoveClock(moveCount);
     }
     
     // 5. En passant square
@@ -148,7 +147,7 @@ std::string Board::toString() const {
     }
     
     // 5. Halfmove clock (for 50-move rule)
-    int halfmoveClock = (gameInfo & MOVE_MASK) >> 6; // Using 6 as the shift based on code context
+    int halfmoveClock = getHalfMoveClock();
     fen += ' ' + std::to_string(halfmoveClock);
     
     // 6. Fullmove number +++ IMPLEMENT LATER

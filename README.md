@@ -104,20 +104,21 @@ Modify `perft.cpp` to plug in custom FENs or depths when debugging move generati
 ## Technical Notes
 
 ### Move Representation
-- 16-bit packed value:
+- 32-bit packed value (`Move` = `U32`):
   - bits 0–5: `to` square
   - bits 6–11: `from` square
   - bits 12–15: move flags (quiet/double push/castles/captures/promotions)
-- Extra bits encode captured piece IDs to simplify unmake.
+  - bits 16–19: captured piece, to simplify unmake
 
 ### Board Representation
 - Layered bitboards: one per piece type + color occupancy masks.
-- Compact 16-bit `gameInfo` stores turn, castling rights, en-passant file, and half-move clock.
+- Compact 16-bit `gameInfo` stores turn (bit 0), castling rights (1–4), half-move clock (5–11, saturates at 127) and en-passant flag + file (12–15).
 - Zobrist hashing via `MoveTables::zobrist*` seeds; hashing is updated incrementally on every make/unmake.
 
 ### Search
 - Iterative-deepening alpha-beta with aspiration-style move ordering (hash move, captures, killer moves, center bias).
-- Quiescence search for capture extensions.
+- Quiescence search over captures, with full check evasions (and mate detection) when in check.
+- Repetitions inside the search tree and 50-move draws are scored as draws before the TT is probed.
 - Killer-table and MVV-LVA heuristics.
 - Transposition table with configurable size and three entry types (exact/lower/upper).
 - Cooperative time control: node/time limits + async stop requests for responsive GUI interaction.

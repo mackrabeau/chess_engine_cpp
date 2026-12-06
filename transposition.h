@@ -37,7 +37,12 @@ public:
     void clear();
     void resize(size_t sizeInMB);
     
-    bool probe(U64 key, int alpha, int beta, int depth, int& score);
+    // Returns the entry stored for `key`, or nullptr. The caller checks depth and bound, after
+    // converting the score with scoreFromTT() (mate scores are stored node-relative).
+    const TTEntry* probe(U64 key) const {
+        const TTEntry& entry = entries[key & sizeMask];
+        return entry.key == key ? &entry : nullptr;
+    }
     void store(U64 key, int score, int depth, TTFlag flag, Move bestMove);
     
     // Statistics
