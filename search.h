@@ -41,7 +41,8 @@ void setNodeLimit(int64_t limit);
 // or MOVE_NONE if the search was stopped before the first root move finished.
 // `scoreOut` (optional) receives the score of the returned move, side-to-move perspective.
 Move searchAtDepth(Game& game, int depth, const std::vector<Move>* rootFilter = nullptr, int* scoreOut = nullptr);
-int alphabeta(int alpha, int beta, int depth, Game& game, int ply);
+// allowNull = false right after a null move (no two null moves in a row)
+int alphabeta(int alpha, int beta, int depth, Game& game, int ply, bool allowNull = true);
 int quiescenceSearch(int alpha, int beta, Game& game, int ply);
 void resetSearchStats();
 void printSearchStats();

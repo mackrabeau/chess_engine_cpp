@@ -83,6 +83,12 @@ public:
     void pushMove(Move move);
     void popMove();
 
+    // Null move for search: passes the turn (clears en passant, flips side, updates the hash).
+    // Resets the halfmove clock so isRepetition() never matches across the null move.
+    // Only call when the side to move is not in check.
+    void pushNullMove();
+    void popNullMove() { popMove(); } // popMove restores gameInfo + hash for a MOVE_NONE entry
+
     void enableFastMode();
     void disableFastMode();
 

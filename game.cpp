@@ -983,6 +983,33 @@ void Game::pushMove(Move move) {
 
 
 
+void Game::pushNullMove() {
+    BoardState state;
+    state.move = MOVE_NONE; // popMove() restores gameInfo + hash and returns early for this
+    state.gameInfo = board.gameInfo;
+    state.hash = board.hash;
+    state.pieceMoved = nEmpty;
+
+    if (useStackHistory) {
+        if (searchDepth >= MAX_GAME_HISTORY) {
+            throw std::runtime_error("searchHistory overflow (raise MAX_GAME_HISTORY or lower MAX_PLY)");
+        }
+        searchHistory[searchDepth++] = state;
+    } else {
+        pushBoardState(state);
+    }
+
+    if (board.gameInfo & EP_IS_SET) {
+        board.hash ^= tables.zobristEnPassant[(board.gameInfo & EP_FILE_MASK) >> EP_FILE_SHIFT];
+        board.clearEpSquare();
+    }
+    board.setHalfMoveClock(0); // not hashed; stops the repetition scan at the null move
+    board.gameInfo ^= TURN_MASK;
+    board.hash ^= tables.zobristSideToMove;
+
+    invalidateGameState();
+}
+
 void Game::popMove() {
 
     BoardState prevState;

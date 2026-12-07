@@ -25,6 +25,20 @@ bool g_searchStopped = false;
 const int INF = MATE_VALUE + 1;
 const int DELTA_MARGIN = 900; // queen value: if even winning a queen can't reach alpha, give up
 
+// depth of the current root iteration; check extensions stop past ply 2 * rootDepth so long
+// non-repeating check sequences can't keep the depth constant forever
+int g_rootDepth = 0;
+
+const int NMP_MIN_DEPTH = 3;
+
+// side to move has a knight, bishop, rook or queen. Without one, zugzwang is common and
+// passing the turn (null move) can be better than any real move, so NMP is unsound.
+inline bool hasNonPawnMaterial(const Board& board) {
+    const U64 own = board.pieceBB[board.gameInfo & TURN_MASK]; // index 1 = white = turn bit set
+    return own & (board.pieceBB[nKnights] | board.pieceBB[nBishops] |
+                  board.pieceBB[nRooks] | board.pieceBB[nQueens]);
+}
+
 // move ordering scores
 const int SCORE_TT_MOVE = 1000000;
 const int SCORE_CAPTURE = 100000;
@@ -170,17 +184,25 @@ int scoreFromTT(int score, int ply) {
     return score;
 }
 
-int alphabeta(int alpha, int beta, int depth, Game& game, int ply) {
+int alphabeta(int alpha, int beta, int depth, Game& game, int ply, bool allowNull) {
     // Draws first: a TT entry reached by another path doesn't know this position repeats here.
     // Inside the tree a single repetition counts as a draw (the side that could avoid it would).
     if (game.isFiftyMoveRule() || game.isRepetition(2) || game.isInsufficientMaterial()) {
         return STALEMATE_VALUE;
     }
 
+    // Check extension: a node in check doesn't use up a ply, so forcing lines are searched past
+    // the horizon at full width (qsearch would only follow captures after the evasion).
+    const bool inCheck = game.isInCheck();
+    if (inCheck && ply < 2 * g_rootDepth) ++depth;
+
     if (depth <= 0) return quiescenceSearch(alpha, beta, game, ply);
 
     if (countNodeAndCheckStop()) return 0;
     if (ply >= MAX_PLY) return evalForSide(game);
+
+    // PV node = open window; zero-window (non-PV) nodes only answer "above or below alpha?"
+    const bool pvNode = beta - alpha > 1;
 
     const U64 hash = game.board.getHash();
     Move ttMove = MOVE_NONE;
@@ -196,6 +218,24 @@ int alphabeta(int alpha, int beta, int depth, Game& game, int ply) {
                 ++g_ttHits;
                 return ttScore;
             }
+        }
+    }
+
+    // Null move pruning: give the opponent a free move and search shallower. If we still reach
+    // beta, a real move will too, so cut. Not in check (illegal), not at PV nodes, not without
+    // pieces (zugzwang), not twice in a row, and not near mate scores (beta must be a real eval).
+    if (allowNull && !pvNode && !inCheck && depth >= NMP_MIN_DEPTH &&
+        beta < MATE_THRESHOLD && beta > -MATE_THRESHOLD &&
+        hasNonPawnMaterial(game.board) && evalForSide(game) >= beta) {
+        const int R = 3 + depth / 4;
+        game.pushNullMove();
+        int score = -alphabeta(-beta, -beta + 1, depth - 1 - R, game, ply + 1, false);
+        game.popNullMove();
+
+        if (g_searchStopped) return 0;
+        if (score >= beta) {
+            // a mate found after passing isn't proven (we skipped a move), so don't return it
+            return score >= MATE_THRESHOLD ? beta : score;
         }
     }
 
@@ -215,7 +255,17 @@ int alphabeta(int alpha, int beta, int depth, Game& game, int ply) {
         const Move move = pickNext(moves, scores, i);
 
         game.pushMove(move);
-        const int score = -alphabeta(-beta, -alpha, depth - 1, game, ply + 1);
+        int score;
+        if (i == 0) {
+            score = -alphabeta(-beta, -alpha, depth - 1, game, ply + 1);
+        } else {
+            // PVS: expect later moves to fail low, prove it with a zero window around alpha.
+            // Only a move that beats alpha (and might not reach beta) needs the full window.
+            score = -alphabeta(-alpha - 1, -alpha, depth - 1, game, ply + 1);
+            if (score > alpha && score < beta && !g_searchStopped) {
+                score = -alphabeta(-beta, -alpha, depth - 1, game, ply + 1);
+            }
+        }
         game.popMove();
 
         if (g_searchStopped) return 0; // partial result: don't store or use it
@@ -259,6 +309,8 @@ Move searchAtDepth(Game& game, int depth, const std::vector<Move>* rootFilter, i
     int scores[MAX_MOVES];
     scoreMoves(game, moves, scores, g_transpositionTable.getBestMove(hash), 0);
 
+    g_rootDepth = depth;
+
     int alpha = -INF;
     const int beta = INF;
     int bestScore = -INF;
@@ -268,7 +320,16 @@ Move searchAtDepth(Game& game, int depth, const std::vector<Move>* rootFilter, i
         const Move move = pickNext(moves, scores, i);
 
         game.pushMove(move);
-        const int score = -alphabeta(-beta, -alpha, depth - 1, game, 1);
+        int score;
+        if (i == 0) {
+            score = -alphabeta(-beta, -alpha, depth - 1, game, 1);
+        } else {
+            // PVS at the root: zero window first, full re-search only for a new best move
+            score = -alphabeta(-alpha - 1, -alpha, depth - 1, game, 1);
+            if (score > alpha && !g_searchStopped) {
+                score = -alphabeta(-beta, -alpha, depth - 1, game, 1);
+            }
+        }
         game.popMove();
 
         // An interrupted move's score is garbage. Moves finished before the stop are still valid:

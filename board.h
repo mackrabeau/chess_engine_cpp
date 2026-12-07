@@ -165,17 +165,11 @@ public:
     inline enumPiece friendlyColour() const { return (gameInfo & TURN_MASK) ? nWhite : nBlack; }
     inline enumPiece enemyColour() const { return (gameInfo & TURN_MASK) ? nBlack : nWhite; }
 
-    inline int getPieceIndex(enumPiece piece, enumPiece color) const { // get the zobrist index for a piece at a square
-        // Map to 0-11 range
-        switch(piece) {
-            case nPawns:   return (color == nWhite) ? 0 : 6;
-            case nKnights: return (color == nWhite) ? 1 : 7;
-            case nBishops: return (color == nWhite) ? 2 : 8;
-            case nRooks:   return (color == nWhite) ? 3 : 9;
-            case nQueens:  return (color == nWhite) ? 4 : 10;
-            case nKings:   return (color == nWhite) ? 5 : 11;
-            default: return -1;
-        }
+    // Zobrist index 0-11: white pawns..kings = 0..5, black = 6..11. `piece` must be nPawns..nKings
+    // (never nEmpty). Arithmetic instead of a switch with a -1 default: g++ saw that default reach
+    // zobristTable[-1] in pushMove and warned (-Warray-bounds), though captures never carry nEmpty.
+    inline int getPieceIndex(enumPiece piece, enumPiece color) const {
+        return (piece - nPawns) + (color == nWhite ? 0 : 6);
     }
 
     inline int getPieceIndex(int square) const {
