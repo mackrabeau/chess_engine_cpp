@@ -1,110 +1,126 @@
 # Chess Engine
 
-Modern C++ bitboard chess engine with a UCI interface, iterative-deepening search, and supporting tooling (perft driver, automated tests, transposition-table utilities).
+C++17 bitboard chess engine with a UCI interface and iterative-deepening alpha-beta search, plus
+tooling for move-generation checks (perft), regression tests, a search/speed benchmark, and
+engine-vs-engine matches (SPRT, Stockfish).
 
 ## Features
 
-- **Complete rule set**: legal move generation, promotions, castling, en passant, draw rules (50-move, repetition).
-- **Bitboard move generation** backed by precomputed tables and magic-bitboard style sliding attacks.
-- **Search**: iterative-deepening alpha-beta with killer moves, MVV-LVA ordering, quiescence, and a transposition table (configurable hash size).
-- **UCI protocol support**: works with GUIs such as CuteChess or Banksia by speaking the standard `uci/isready/position/go` command set. Search runs on a worker thread and supports both time and node limits.
-- **Perft / benchmarking**: dedicated binary validates move-generation correctness and reports speed.
+- **Complete rules**: legal move generation including castling, en passant (with the horizontal-pin
+  edge case) and promotions; draws by 50-move rule, repetition, insufficient material and stalemate.
+- **Bitboard move generation**: magic bitboards for sliders, precomputed king/knight/pawn tables,
+  pins computed once per generation, incremental Zobrist hashing on make/unmake.
+- **Search**: iterative-deepening alpha-beta with quiescence search, TT move / MVV-LVA / killer
+  move ordering, and a bucketed transposition table.
+- **Evaluation**: material plus piece-square tables (to be rewritten).
+- **UCI**: works with GUIs (CuteChess, Banksia, ...) and match runners. Search runs on a worker
+  thread and supports time, depth and node limits.
 
 ## Project Layout
 
 ```
-├── bitboard.{h,cpp}      # Magic-bitboard helpers
-├── board.{h,cpp}         # Bitboard representation + hashing helpers
-├── engine.cpp            # UCI front-end and search control
+├── bitboard.{h,cpp}      # Magic-bitboard sliding attacks
+├── board.{h,cpp}         # Bitboard position, piece/occupancy boards, Zobrist hash
+├── engine.cpp            # UCI front end, time management, search thread
 ├── evaluation.{h,cpp}    # Material + piece-square evaluation
-├── game.{h,cpp}          # Game state, legality checks, repetition
-├── main.cpp              # Small regression tests
+├── game.{h,cpp}          # Move generation, make/unmake, history, draw detection
 ├── move.{h,cpp}          # Move encoding helpers
-├── movetables.{h,cpp}    # Pre-generated king/knight/pawn moves + Zobrist
-├── perft.cpp             # Perft driver
-├── search.{h,cpp}        # Alpha-beta + quiescence search
-├── transposition.{h,cpp} # Zobrist TT
-├── types.h               # Fundamental typedefs and constants
-└── Makefile              # Build targets for engine/perft/tests
+├── movetables.{h,cpp}    # Precomputed king/knight/pawn moves, Zobrist keys
+├── search.{h,cpp}        # Alpha-beta, quiescence, move ordering, killers
+├── transposition.{h,cpp} # Transposition table
+├── types.h               # Typedefs, constants, piece-square tables
+├── perft.cpp             # Perft verification driver
+├── main.cpp              # Old debug driver (not built by the Makefile)
+├── Makefile
+└── testing/
+    ├── test_runner.cpp   # `tests` binary
+    ├── test_config.h     # Test FENs and perft cases
+    ├── bench.cpp         # `bench` binary
+    └── match.py          # Engine-vs-engine matches via fastchess
 ```
 
 ## Building
 
-### Prerequisites
-- A C++17 compiler (tested with g++).
-- `make`.
+Needs a C++17 compiler and make. Tested with clang/libc++ on macOS and MinGW g++ 13 on Windows
+(where make is `mingw32-make`).
 
-### Targets
 ```bash
-make          # builds both engine and perft
-make engine   # engine only
-make perft    # perft driver only
-make tests    # automated regression tests
-make clean    # remove binaries/objects
+make          # engine, perft, tests, bench
+make engine   # just the UCI engine
+make clean    # remove binaries and objects
 ```
 
-`Makefile` defaults to `-O3 -std=c++17 -Wall -Wextra -pedantic`. Override `CXXFLAGS` on the command line if you need custom settings (e.g. `make CXXFLAGS='-std=c++20 -O2'`).
+Flags default to `-std=c++17 -O3 -Wall -Wextra -pedantic`; override with e.g.
+`make CXXFLAGS='-std=c++17 -O2 -g'`. On Windows the binaries are linked statically, so they run
+without MinGW's DLLs on PATH.
 
 ## Running the UCI Engine
-
-Launch the binary and speak standard UCI commands (either manually or via a GUI):
 
 ```bash
 ./engine
 uci
 isready
 position startpos moves e2e4 e7e5 g1f3
-go wtime 300000 btime 300000
-# ... wait for "bestmove" ...
-stop        # optional early stop
+go wtime 300000 btime 300000 winc 2000 binc 2000
+# ... prints "info depth ..." lines, then "bestmove ..."
 quit
 ```
 
-### Common commands
-- `uci` – prints engine/author info and supported options (`Hash` size).
-- `isready` – waits for the engine to finish any outstanding work and replies `readyok`.
-- `ucinewgame` – reset internal state + clear TT.
-- `position startpos | fen <...> [moves ...]` – set the current game.
-- `go [wtime/btime/winc/binc/movetime/depth/nodes/searchmoves ...]` – start searching with time or node constraints. Search runs asynchronously; use `stop` to cut it off.
-- `setoption name Hash value 256` – resize the transposition table (in MB) between searches.
+Supported commands:
+- `uci`: engine id and options. The only option is `Hash` (MB, default 64, range 4-4096).
+- `isready`: replies `readyok`.
+- `ucinewgame`: resets the game and clears the transposition table.
+- `position startpos | fen <fen> [moves ...]`
+- `go` with `wtime btime winc binc movestogo movetime depth nodes infinite searchmoves`. Without
+  `movestogo` the engine budgets 1/30 of its remaining time plus the increment per move.
+  `ponder` and `mate` are not supported.
+- `stop`, `quit`, `setoption name Hash value <MB>`.
 
-### Using With a GUI
-Point your GUI at the `engine` binary and let it handle the command exchange. Only the UCI commands above are required; unsupported commands print a human-readable info message instead of crashing.
+Unknown commands print an `info string` message instead of failing.
 
-## Perft & Benchmarks
+## Testing
 
-Build the perft tool (`make perft`) and run it directly:
+Run these after changes:
+
+| Change to | Run |
+|---|---|
+| Move generation, make/unmake | `./perft` and `./tests` |
+| Search, evaluation, TT | `./bench 5` |
+| Anything meant to gain strength | `testing/match.py` (SPRT) |
+
+### Perft
 
 ```bash
-./perft
+./perft           # 5 standard positions, exits non-zero on any mismatch
+./perft --bench   # then a per-move breakdown of kiwipete at depth 4
 ```
 
-By default, `perft` now exits with a non-zero code if reference perft checks fail. To run the move-by-move benchmark breakdown after checks pass:
+The positions are the start position (depth 5, 4,865,609 nodes), kiwipete (d4), and the standard
+positions 3 (d6), 4 (d5) and 5 (d4) from the Chess Programming Wiki. Edit `perft.cpp` to add others.
+
+### Tests
 
 ```bash
-./perft --bench
+./tests
 ```
 
-By default it:
-1. Verifies two standard positions (depth 5 & depth 4).
-2. Runs a per-move breakdown for depth 4 from the KBNN vs rook test position.
+Covers checkmate/stalemate detection, special moves, insufficient material, draw rules, terminal game
+states, make/unmake and hash invariants, and perft reference counts.
 
-Compare against the reference starting-position perft values:
+### Bench
 
-| Depth | Nodes     |
-|-------|-----------|
-| 1     | 20        |
-| 2     | 400       |
-| 3     | 8,902     |
-| 4     | 197,281   |
-| 5     | 4,865,609 |
+```bash
+./bench 5         # search depth for section 3 (default 5)
+```
 
-Modify `perft.cpp` to plug in custom FENs or depths when debugging move generation.
+Reports perft throughput, the cost per call of move generation, evaluation and make/unmake, node
+counts and time for a fixed-depth search of four positions, and correctness probes. Every probe line
+should read `[ ok ]`; a `[BUG ]` line is a regression.
 
-## Engine Matches (SPRT, Stockfish)
+### Engine Matches (SPRT, Stockfish)
 
-`testing/match.py` (Python 3, stdlib only) runs matches through [fastchess](https://github.com/Disservin/fastchess).
-Use `py -3` on Windows, `python3` on macOS.
+`testing/match.py` (Python 3, stdlib only) runs matches through
+[fastchess](https://github.com/Disservin/fastchess). Use `py -3` on Windows, `python3` on macOS.
 
 ```bash
 python3 testing/match.py setup                    # one-time: fastchess, Stockfish, 8moves_v3 book
@@ -116,48 +132,50 @@ python3 testing/match.py dev path/to/engine.exe   # any UCI engine; append ,Name
 ```
 
 `dev` builds the working tree; any other name that isn't a file is treated as a git ref, built in a
-temporary worktree and cached by commit hash. Builds, tools and results (`games.pgn`, `log.txt`) go
-to `testing/match_data/` (git-ignored). Run `match.py --help` for all flags; arguments after `--` go
-to fastchess unchanged.
+temporary worktree and cached by commit hash. Builds, tools and results (`games.pgn`, `log.txt`,
+fastchess's `config.json`) go to `testing/match_data/` (git-ignored). Run `match.py --help` for all
+flags; arguments after `--` go to fastchess unchanged. A SPRT at the default 8+0.08 time control can
+take hours, so run it in your own terminal.
+
+fastchess warns "Bestmove does not match beginning of last PV" a few times per game. That's expected:
+when time runs out the engine plays the best move from the unfinished iteration, but only prints
+`info` for finished ones. The script hides these warnings on screen; they stay in `log.txt`.
 
 ## Technical Notes
 
 ### Move Representation
-- 32-bit packed value (`Move` = `U32`):
-  - bits 0–5: `to` square
-  - bits 6–11: `from` square
-  - bits 12–15: move flags (quiet/double push/castles/captures/promotions)
-  - bits 16–19: captured piece, to simplify unmake
+`Move` is a 32-bit value: `to` square (bits 0-5), `from` square (6-11), flags (12-15: quiet, double
+push, castles, captures, promotions) and the captured piece (16-19) for unmake. Square 0 is a1, 63 is h8.
 
 ### Board Representation
-- Layered bitboards: one per piece type + color occupancy masks.
-- Compact 16-bit `gameInfo` stores turn (bit 0), castling rights (1–4), half-move clock (5–11, saturates at 127) and en-passant flag + file (12–15).
-- Zobrist hashing via `MoveTables::zobrist*` seeds; hashing is updated incrementally on every make/unmake.
+- `pieceBB[8]`: black and white occupancy, then one board per piece type.
+- 16-bit `gameInfo`: side to move (bit 0), castling rights (1-4), half-move clock (5-11, saturates at
+  127), en passant flag and file (12-15).
+- The Zobrist hash is updated incrementally on every make/unmake.
 
 ### Search
-- Iterative-deepening alpha-beta with aspiration-style move ordering (hash move, captures, killer moves, center bias).
+- Iterative deepening. The root uses a full window, raises alpha as moves finish and searches the
+  previous best move first. If time runs out mid-iteration, the best move among the root moves that
+  finished is kept.
+- Move ordering: TT move, captures by MVV-LVA, two killer moves per ply, then quiet moves to the
+  centre squares.
 - Quiescence search over captures, with full check evasions (and mate detection) when in check.
-- Repetitions inside the search tree and 50-move draws are scored as draws before the TT is probed.
-- Killer-table and MVV-LVA heuristics.
-- Transposition table with configurable size and three entry types (exact/lower/upper).
-- Cooperative time control: node/time limits + async stop requests for responsive GUI interaction.
+- Repetitions (a single repeat counts), the 50-move rule and insufficient material are scored as
+  draws before the TT is probed.
+- Transposition table: 16-byte entries in 4-entry (64-byte) buckets, exact/lower/upper bounds, mate
+  scores stored relative to the node, and a 6-bit generation so entries from earlier searches are
+  replaced first.
 
 ## Future Improvements
 
-- [ ] Opening book + repetition-aware time management
+- [ ] Stronger evaluation (tapered king tables, pawn structure, mobility, king safety), then a
+      neural network evaluation (NNUE) trained with reinforcement learning / self-play
+- [ ] Opening book
+- [ ] Search pruning: null move, late move reductions, PVS / aspiration windows
+- [ ] Better time management
 - [ ] Endgame tablebases
-- [ ] Stronger evaluation (piece-square tuning, mobility terms)
-- [ ] Parallel search / lazy SMP
-
-## Automated Tests
-
-Use the dedicated `tests` binary for regression coverage (perft checks, move/unmove invariants, hash consistency, and rule edge cases):
-
-```bash
-make tests
-./tests
-```
+- [ ] Parallel search (lazy SMP)
 
 ---
 
-**Built by [mackrabeau](https://github.com/mackrabeau)** — contributions and engine-vs-engine results are welcome!
+**Built by [mackrabeau](https://github.com/mackrabeau)**

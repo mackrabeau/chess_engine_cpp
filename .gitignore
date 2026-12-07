@@ -9,3 +9,4 @@ CLAUDE.md
 /docs
 *.exe
 testing/match_data/
+.DS_Store
