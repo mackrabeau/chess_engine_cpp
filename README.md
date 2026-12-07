@@ -101,6 +101,25 @@ Compare against the reference starting-position perft values:
 
 Modify `perft.cpp` to plug in custom FENs or depths when debugging move generation.
 
+## Engine Matches (SPRT, Stockfish)
+
+`testing/match.py` (Python 3, stdlib only) runs matches through [fastchess](https://github.com/Disservin/fastchess).
+Use `py -3` on Windows, `python3` on macOS.
+
+```bash
+python3 testing/match.py setup                    # one-time: fastchess, Stockfish, 8moves_v3 book
+python3 testing/match.py dev HEAD                 # working tree vs last commit, SPRT [0, 10] nElo
+python3 testing/match.py dev main --tc 10+0.1     # working tree vs another branch
+python3 testing/match.py dev sf:1500 --games 200  # vs Stockfish with UCI_Elo 1500 (min 1320)
+python3 testing/match.py dev sf:skill3            # vs Stockfish Skill Level 3 (weaker than 1320)
+python3 testing/match.py dev path/to/engine.exe   # any UCI engine; append ,Name=Value for options
+```
+
+`dev` builds the working tree; any other name that isn't a file is treated as a git ref, built in a
+temporary worktree and cached by commit hash. Builds, tools and results (`games.pgn`, `log.txt`) go
+to `testing/match_data/` (git-ignored). Run `match.py --help` for all flags; arguments after `--` go
+to fastchess unchanged.
+
 ## Technical Notes
 
 ### Move Representation

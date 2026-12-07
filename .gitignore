@@ -5,4 +5,7 @@ perft
 plan.md
 archive
 CLAUDE.local.md
+CLAUDE.md
+/docs
 *.exe
+testing/match_data/
