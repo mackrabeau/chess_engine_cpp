@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -276,6 +277,13 @@ SearchResult runIterativeSearch(Game& game, const GoSettings& settings, const st
     const int targetDepth = (settings.depth > 0) ? std::min(settings.depth, MAX_SEARCH_DEPTH) : MAX_SEARCH_DEPTH;
     const std::vector<Move>* filterPtr = rootFilter.empty() ? nullptr : &rootFilter;
 
+    // Early exits only when the engine manages its own clock. An explicit depth/nodes/movetime
+    // is a request to search that much, and infinite/ponder must not answer before "stop".
+    const bool clockManaged = !settings.infinite && !settings.ponder && settings.movetime <= 0 &&
+                              settings.depth <= 0 && settings.nodes <= 0;
+    const int rootMoveCount =rootFilter.empty() ? game.generateAllLegalMoves().getNumMoves()
+                                           : static_cast<int>(rootFilter.size());
+
     for (int depth = 1; depth <= targetDepth; ++depth) {
         int score = 0;
         // MOVE_NONE means the stop came before any root move finished at this depth;
@@ -299,6 +307,17 @@ SearchResult runIterativeSearch(Game& game, const GoSettings& settings, const st
 
         if (stopped) {
             break;
+        }
+
+        if (clockManaged && bestAtDepth != MOVE_NONE) {
+            // only one legal move: depth 1 gave it a score for the GUI, more depth changes nothing
+            if (rootMoveCount == 1) break;
+            // Mate found (either side). Mate scores are proven, and a shorter mate would show up by
+            // depth ~ its length in plies, so past 2 * plies + 1 extra depth won't change the move.
+            if (score > MATE_THRESHOLD || score < -MATE_THRESHOLD) {
+                const int matePlies = MATE_VALUE - std::abs(score);
+                if (depth >= 2 * matePlies + 1) break;
+            }
         }
     }
 
